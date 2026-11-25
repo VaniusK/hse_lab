@@ -83,7 +83,14 @@ class BenchmarkTest(unittest.TestCase):
                 benchmark.measure(client, "test-model", "Промпт", 48, span)
 
     def test_input_length_suite_records_only_the_three_requests_after_warmup(self):
+        self.check_input_length_suite(reverse=False)
+
+    def test_input_length_suite_reverses_order_without_relabeling_prompts(self):
+        self.check_input_length_suite(reverse=True)
+
+    def check_input_length_suite(self, reverse):
         prompts = ["1\nКороткий", "2\nСредний", "3\nДлинный"]
+        modes = ["short", "medium", "long"]
         exporter = InMemorySpanExporter()
         provider = TracerProvider()
         provider.add_span_processor(SimpleSpanProcessor(exporter))
@@ -101,16 +108,21 @@ class BenchmarkTest(unittest.TestCase):
             }
             output = Path(directory)
             benchmark.run_suite(None, provider.get_tracer("test"), prompts, output,
-                                4096, 48, task=2)
-            with next(output.glob("task-2-*.csv")).open(encoding="utf-8") as csv_file:
+                                4096, 48, task=2, reverse=reverse)
+            pattern = "task-2-reverse-*.csv" if reverse else "task-2-*.csv"
+            with next(output.glob(pattern)).open(encoding="utf-8") as csv_file:
                 rows = list(csv.DictReader(csv_file))
 
+        if reverse:
+            prompts.reverse()
+            modes.reverse()
         self.assertEqual(measure.call_count, 4)
         warmup, *runs = measure.call_args_list
         self.assertTrue(warmup.args[2].startswith("0\n"))
         self.assertEqual([run.args[2] for run in runs], prompts)
         self.assertEqual([run.args[3] for run in runs], [48, 48, 48])
-        self.assertEqual([row["mode"] for row in rows], ["short", "medium", "long"])
+        self.assertEqual([row["mode"] for row in rows], modes)
+        self.assertEqual([row["prompt"] for row in rows], prompts)
         self.assertTrue(all(row["startup_seconds"] == "" for row in rows))
         self.assertIn("colibri.warmup", [span.name for span in exporter.get_finished_spans()])
 

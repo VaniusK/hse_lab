@@ -131,9 +131,12 @@ def measure(client, model, prompt, max_tokens, span):
     }
 
 
-def run_suite(client, tracer, prompts, output, context_length, max_tokens, *, task=1):
+def run_suite(client, tracer, prompts, output, context_length, max_tokens, *, task=1, reverse=False):
     modes = ("cold", "warm-1", "warm-2") if task == 1 else ("short", "medium", "long")
     suite_name = "task-1 cold and warm" if task == 1 else "task-2 input length"
+    runs = list(zip(modes, prompts, strict=True))
+    if reverse:
+        runs.reverse()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     suite_id = f"{stamp}-{uuid4().hex[:8]}"
     with tracer.start_as_current_span(suite_name) as suite:
@@ -146,8 +149,12 @@ def run_suite(client, tracer, prompts, output, context_length, max_tokens, *, ta
             "benchmark.backend": "cpu",
             "colibri.version": os.environ.get("BENCHMARK_COLIBRI_VERSION", "unknown"),
         })
+        if task == 2:
+            suite.set_attribute("benchmark.order", "long-to-short" if reverse else "short-to-long")
         trace_id = f"{suite.get_span_context().trace_id:032x}"
         filename = f"{suite_id}.csv" if task == 1 else f"task-2-{suite_id}.csv"
+        if reverse:
+            filename = f"task-2-reverse-{suite_id}.csv"
         path = output / filename
         with path.open("x", encoding="utf-8", newline="") as report:
             writer = csv.DictWriter(report, fieldnames=CSV_FIELDS)
@@ -171,7 +178,7 @@ def run_suite(client, tracer, prompts, output, context_length, max_tokens, *, ta
                         warmup.set_attribute("llm.model_name", model)
                         measure(client, model, "0\nПоприветствуй одним коротким предложением.", 8, warmup)
 
-                for run_id, (mode, prompt) in enumerate(zip(modes, prompts), 1):
+                for run_id, (mode, prompt) in enumerate(runs, 1):
                     with tracer.start_as_current_span(f"colibri.chat {mode}") as span:
                         span.set_attributes({
                             "openinference.span.kind": "LLM",
@@ -212,7 +219,11 @@ def run_suite(client, tracer, prompts, output, context_length, max_tokens, *, ta
 def main():
     parser = argparse.ArgumentParser(description="Замеры производительности Colibri")
     parser.add_argument("task", type=int, nargs="?", choices=(1, 2), default=1)
-    task = parser.parse_args().task
+    parser.add_argument("--reverse", action="store_true", help="задание 2 от длинного текста к короткому")
+    args = parser.parse_args()
+    task = args.task
+    if args.reverse and task != 2:
+        parser.error("--reverse доступен только для задания 2")
     prompt_dir = Path("/prompts" if task == 1 else "/prompts2")
     prompts = [
         (prompt_dir / f"{number:02}.txt").read_text(encoding="utf-8-sig").strip()
@@ -234,7 +245,7 @@ def main():
         with httpx.Client(timeout=float(os.environ.get("REQUEST_TIMEOUT", "300"))) as client:
             wait_for_http(client, endpoint.removesuffix("/v1/traces") + "/healthz", 60)
             run_suite(client, provider.get_tracer(__name__), prompts, Path("/output"),
-                      context_length, max_tokens, task=task)
+                      context_length, max_tokens, task=task, reverse=args.reverse)
     finally:
         provider.shutdown()
 

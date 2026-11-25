@@ -36,3 +36,5 @@ docker compose run --rm --build benchmark 2
 ```
 
 Скрипт прогревает модель коротким запросом, затем отправляет `short`, `medium` и `long` без истории сообщений. В Phoenix прогрев виден как отдельный спан `colibri.warmup`. В CSV `output/task-2-*.csv` попадают три замера из спанов `colibri.chat`.
+
+Для проверки влияния порядка можно запустить `docker compose run --rm --build benchmark 2 --reverse`. Скрипт применит тот же прогрев и запишет результаты в `output/task-2-reverse-*.csv`.
