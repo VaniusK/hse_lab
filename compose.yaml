@@ -29,6 +29,7 @@ services:
         bind:
           create_host_path: false
       - ./prompts:/prompts:ro
+      - ./prompts2:/prompts2:ro
       - ./output:/output
 
 volumes:

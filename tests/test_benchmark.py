@@ -82,6 +82,38 @@ class BenchmarkTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"\[DONE\]"):
                 benchmark.measure(client, "test-model", "Промпт", 48, span)
 
+    def test_input_length_suite_records_only_the_three_requests_after_warmup(self):
+        prompts = ["1\nКороткий", "2\nСредний", "3\nДлинный"]
+        exporter = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        self.addCleanup(provider.shutdown)
+        with tempfile.TemporaryDirectory() as directory, (
+            patch.object(benchmark, "colibri")
+        ), patch.object(benchmark, "wait_for_http") as wait, (
+            patch.object(benchmark, "measure")
+        ) as measure:
+            wait.return_value.json.return_value = {"data": [{"id": "test-model"}]}
+            measure.side_effect = lambda *args: {
+                "answer": "Ответ", "input_tokens": 12, "output_tokens": 2,
+                "ttft": 0.1, "output_speed": 4.0, "run_seconds": 0.35,
+                "finish_reason": "stop",
+            }
+            output = Path(directory)
+            benchmark.run_suite(None, provider.get_tracer("test"), prompts, output,
+                                4096, 48, task=2)
+            with next(output.glob("task-2-*.csv")).open(encoding="utf-8") as csv_file:
+                rows = list(csv.DictReader(csv_file))
+
+        self.assertEqual(measure.call_count, 4)
+        warmup, *runs = measure.call_args_list
+        self.assertTrue(warmup.args[2].startswith("0\n"))
+        self.assertEqual([run.args[2] for run in runs], prompts)
+        self.assertEqual([run.args[3] for run in runs], [48, 48, 48])
+        self.assertEqual([row["mode"] for row in rows], ["short", "medium", "long"])
+        self.assertTrue(all(row["startup_seconds"] == "" for row in rows))
+        self.assertIn("colibri.warmup", [span.name for span in exporter.get_finished_spans()])
+
 
 if __name__ == "__main__":
     unittest.main()

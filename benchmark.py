@@ -1,3 +1,4 @@
+import argparse
 import csv
 import json
 import os
@@ -130,20 +131,24 @@ def measure(client, model, prompt, max_tokens, span):
     }
 
 
-def run_suite(client, tracer, prompts, output, context_length, max_tokens):
+def run_suite(client, tracer, prompts, output, context_length, max_tokens, *, task=1):
+    modes = ("cold", "warm-1", "warm-2") if task == 1 else ("short", "medium", "long")
+    suite_name = "task-1 cold and warm" if task == 1 else "task-2 input length"
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     suite_id = f"{stamp}-{uuid4().hex[:8]}"
-    with tracer.start_as_current_span("task-1 cold and warm") as suite:
+    with tracer.start_as_current_span(suite_name) as suite:
         suite.set_attributes({
             "openinference.span.kind": "CHAIN",
             "benchmark.suite_id": suite_id,
+            "benchmark.task": task,
             "benchmark.context_length": context_length,
             "benchmark.max_output_tokens": max_tokens,
             "benchmark.backend": "cpu",
             "colibri.version": os.environ.get("BENCHMARK_COLIBRI_VERSION", "unknown"),
         })
         trace_id = f"{suite.get_span_context().trace_id:032x}"
-        path = output / f"{suite_id}.csv"
+        filename = f"{suite_id}.csv" if task == 1 else f"task-2-{suite_id}.csv"
+        path = output / filename
         with path.open("x", encoding="utf-8", newline="") as report:
             writer = csv.DictWriter(report, fieldnames=CSV_FIELDS)
             writer.writeheader()
@@ -161,7 +166,12 @@ def run_suite(client, tracer, prompts, output, context_length, max_tokens):
                 model = models["data"][0]["id"]
                 suite.set_attribute("llm.model_name", model)
 
-                for run_id, (mode, prompt) in enumerate(zip(("cold", "warm-1", "warm-2"), prompts), 1):
+                if task == 2:
+                    with tracer.start_as_current_span("colibri.warmup") as warmup:
+                        warmup.set_attribute("llm.model_name", model)
+                        measure(client, model, "0\nПоприветствуй одним коротким предложением.", 8, warmup)
+
+                for run_id, (mode, prompt) in enumerate(zip(modes, prompts), 1):
                     with tracer.start_as_current_span(f"colibri.chat {mode}") as span:
                         span.set_attributes({
                             "openinference.span.kind": "LLM",
@@ -171,12 +181,13 @@ def run_suite(client, tracer, prompts, output, context_length, max_tokens):
                             "input.value": prompt,
                         })
                         row = measure(client, model, prompt, max_tokens, span)
+                        cold = mode == "cold"
                         row.update(
                             suite_id=suite_id, trace_id=trace_id, run_id=run_id,
                             mode=mode, model=model, prompt=prompt,
-                            startup_seconds=startup_seconds if run_id == 1 else None,
+                            startup_seconds=startup_seconds if cold else None,
                             total_with_startup_seconds=(
-                                startup_seconds + row["run_seconds"] if run_id == 1 else None
+                                startup_seconds + row["run_seconds"] if cold else None
                             ),
                         )
                         span.set_attribute("output.value", row["answer"])
@@ -199,12 +210,16 @@ def run_suite(client, tracer, prompts, output, context_length, max_tokens):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Замеры производительности Colibri")
+    parser.add_argument("task", type=int, nargs="?", choices=(1, 2), default=1)
+    task = parser.parse_args().task
+    prompt_dir = Path("/prompts" if task == 1 else "/prompts2")
     prompts = [
-        Path(f"/prompts/{number:02}.txt").read_text(encoding="utf-8-sig").strip()
+        (prompt_dir / f"{number:02}.txt").read_text(encoding="utf-8-sig").strip()
         for number in range(1, 4)
     ]
     if not all(prompts):
-        raise ValueError("В каждом из трёх файлов prompts должен быть текст.")
+        raise ValueError(f"В каждом из трёх файлов {prompt_dir} должен быть текст.")
     context_length = int(os.environ.get("BENCHMARK_CONTEXT_LENGTH", "4096"))
     max_tokens = int(os.environ.get("MAX_OUTPUT_TOKENS", "48"))
     if not 0 < max_tokens < context_length:
@@ -219,7 +234,7 @@ def main():
         with httpx.Client(timeout=float(os.environ.get("REQUEST_TIMEOUT", "300"))) as client:
             wait_for_http(client, endpoint.removesuffix("/v1/traces") + "/healthz", 60)
             run_suite(client, provider.get_tracer(__name__), prompts, Path("/output"),
-                      context_length, max_tokens)
+                      context_length, max_tokens, task=task)
     finally:
         provider.shutdown()
 
