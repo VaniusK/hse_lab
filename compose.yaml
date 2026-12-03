@@ -22,7 +22,8 @@ services:
       STARTUP_TIMEOUT: ${STARTUP_TIMEOUT:-300}
       REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-300}
     volumes:
-      - type: bind
+      - &model_mount
+        type: bind
         source: ${MODEL_DIR:-./model}
         target: /model
         read_only: true
@@ -31,6 +32,21 @@ services:
       - ./prompts:/prompts:ro
       - ./prompts2:/prompts2:ro
       - ./output:/output
+
+  chat:
+    build: .
+    platform: linux/amd64
+    init: true
+    depends_on:
+      - phoenix
+    entrypoint: ["python", "/app/chat.py", "--serve"]
+    environment:
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://phoenix:6006/v1/traces
+      BENCHMARK_CONTEXT_LENGTH: ${BENCHMARK_CONTEXT_LENGTH:-4096}
+      STARTUP_TIMEOUT: ${STARTUP_TIMEOUT:-300}
+      REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-300}
+    volumes:
+      - *model_mount
 
 volumes:
   phoenix-data:

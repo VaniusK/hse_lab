@@ -18,6 +18,6 @@ RUN apt-get update \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY benchmark.py .
+COPY benchmark.py chat.py .
 ENV PYTHONUNBUFFERED=1 BENCHMARK_COLIBRI_VERSION=${BENCHMARK_COLIBRI_VERSION}
 ENTRYPOINT ["python", "/app/benchmark.py"]
