@@ -1,4 +1,4 @@
-FROM python:3.12-slim-trixie
+FROM python:3.12-slim-trixie AS base
 
 ARG BENCHMARK_COLIBRI_VERSION=2.2.0
 ARG COLIBRI_SHA256=b1e2bc8a650b2b216e17357614cfcb4355a83fb9d3077d61f8e1d63beea14d72
@@ -18,6 +18,18 @@ RUN apt-get update \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY benchmark.py chat.py .
+COPY benchmark.py chat.py research.py .
 ENV PYTHONUNBUFFERED=1 BENCHMARK_COLIBRI_VERSION=${BENCHMARK_COLIBRI_VERSION}
 ENTRYPOINT ["python", "/app/benchmark.py"]
+
+FROM node:22-bookworm-slim AS sdk
+WORKDIR /sdk
+RUN npm install --no-audit --no-fund @openai/codex-sdk@0.179.0 @openai/codex@0.179.0
+
+FROM base AS cloud
+COPY --from=sdk /usr/local/bin/node /usr/local/bin/node
+COPY --from=sdk /sdk/node_modules ./node_modules
+COPY cloud.mjs .
+ENTRYPOINT ["python", "/app/research.py", "cloud"]
+
+FROM base AS local

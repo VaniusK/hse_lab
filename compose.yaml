@@ -1,5 +1,6 @@
 services:
   phoenix:
+    networks: [default, offline]
     image: arizephoenix/phoenix:version-22.0.1
     environment:
       PHOENIX_WORKING_DIR: /data
@@ -47,6 +48,38 @@ services:
       REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-300}
     volumes:
       - *model_mount
+
+  research:
+    profiles: [part2]
+    build: .
+    init: true
+    depends_on: [phoenix]
+    networks: [offline]
+    entrypoint: ["python", "/app/research.py"]
+    environment: &telemetry
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://phoenix:6006/v1/traces
+    volumes:
+      - *model_mount
+      - ./output:/output
+
+  cloud:
+    profiles: [part2]
+    build:
+      context: .
+      target: cloud
+    init: true
+    depends_on: [phoenix]
+    environment:
+      <<: *telemetry
+      CODEX_HOME: /tmp/codex
+      CLOUD_MODEL: ${CLOUD_MODEL:-gpt-6.3-astra}
+    volumes:
+      - ${CODEX_AUTH_FILE:-${HOME}/.codex/auth.json}:/tmp/codex/auth.json:ro
+      - ./output:/output
+
+networks:
+  offline:
+    internal: true
 
 volumes:
   phoenix-data:

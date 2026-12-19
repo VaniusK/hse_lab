@@ -50,3 +50,42 @@ docker compose run --rm --build chat
 Клиент использует SDK `openai` и обращается к `http://127.0.0.1:8000/v1` внутри контейнера. Он отправляет текущий вопрос и все предыдущие реплики этого сеанса в `messages`. Phoenix сохраняет запросы в проекте `hse-colibri` под спаном `task-3 chat session`.
 
 Для отдельной проверки API можно добавить `--check` после `chat` в команде Compose. Если Colibri уже запущен, локальный клиент можно запустить командой `python chat.py --base-url http://127.0.0.1:8000/v1` после установки зависимостей из `requirements.txt`.
+
+## Вторая лабораторная
+
+Для облачной части выполните `codex login` через ChatGPT на хосте. Контейнер
+читает только файл авторизации из `$HOME/.codex/auth.json`. Если он в другом
+месте, задайте `CODEX_AUTH_FILE` в локальном `.env`. Модель можно поменять
+через `CLOUD_MODEL`. Ключ OpenRouter не нужен.
+
+Для локальной части укажите в `.env` каталог весов Colibri в `MODEL_DIR`.
+В WSL используйте Linux-путь вида `/mnt/c/Users/<имя>/colibri-models/qwen36-35b`.
+Сборка образов требует интернета. После сборки можно запускать серии независимо.
+
+```bash
+docker compose build research cloud
+docker compose up -d phoenix
+docker compose run --rm cloud
+docker compose run --rm research
+python3 tables.py > output/measurements.md
+```
+
+Команда `cloud` делает 13 ходов через Codex SDK за счёт лимитов ChatGPT.
+Команда `research` запускает Colibri на CPU во внутренней сети Docker,
+прогревает модель и измеряет пять запросов. Лимиты этой серии фиксированы
+на 4096 токенах контекста и 128 токенах генерации. Для полностью закрытого
+контура переносите готовые образы и веса, отключите внешнюю сеть хоста
+и запускайте только Phoenix и research. По умолчанию Phoenix доступен
+также в обычной сети Compose для облачного клиента.
+
+Результаты перезаписываются в `output/cloud.jsonl` и `output/local.jsonl`.
+Протокол строится стандартной библиотекой Python. В [Phoenix](http://localhost:6006)
+выберите проект `hse-part2`. Поле `trace_id` связывает запись с трассой.
+Phoenix сохраняет запросы и ответы в томе, интерфейс доступен без пароля
+на loopback. Учитывайте это при замене учебных данных.
+
+Проверка без сети после сборки из Bash
+
+```bash
+docker run --rm --network none -v "$PWD/tests:/tests:ro" -v "$PWD/tables.py:/app/tables.py:ro" --entrypoint python hse_lab-cloud -m unittest discover -s /tests
+```
